@@ -15,7 +15,6 @@ pub(crate) mod inventory;
 mod perf;
 mod runs;
 mod script;
-mod services;
 #[cfg(windows)]
 mod system_token;
 mod wol;
@@ -52,7 +51,6 @@ use file_push::file_push;
 use fs::fs_list;
 use perf::perf;
 use script::{discard_settled, run_script, settle_script};
-use services::services;
 use wol::wol;
 
 use hbb_common::config::{self, Config, LocalConfig};
@@ -1377,52 +1375,6 @@ fn as_i64_loose(v: &Value) -> Option<i64> {
 
 
 
-const SERVICE_CAP: usize = 3000;
-
-const SERVICE_ORDER: &str = "display asc";
-
-
-
-
-
-
-#[cfg(windows)]
-unsafe fn pwstr(p: windows::core::PWSTR) -> String {
-    if p.is_null() {
-        return String::new();
-    }
-    let mut len = 0usize;
-    while *p.0.add(len) != 0 {
-        len += 1;
-    }
-    String::from_utf16_lossy(std::slice::from_raw_parts(p.0, len))
-}
-
-#[cfg(test)]
-mod service_cap_tests {
-    use super::services::cap_rows;
-    use super::SERVICE_ORDER;
-    use serde_json::{json, Value};
-
-    #[test]
-    fn services_declares_its_cut_in_the_shared_marker_shape() {
-        let svc = |i: usize| json!({ "name": format!("svc{i}"), "display": format!("Service {i}"), "state": "running", "start": "auto" });
-        let under: Vec<Value> = (0..10usize).map(svc).collect();
-        assert_eq!(cap_rows(under.clone(), 3000, SERVICE_ORDER, "services", "last-alphabetically").len(), 10, "under the cap, untouched");
-        assert!(cap_rows(under, 3000, SERVICE_ORDER, "services", "last-alphabetically").iter().all(|r| r.get("truncated").is_none()));
-
-        let over: Vec<Value> = (0..25usize).map(svc).collect();
-        let out = cap_rows(over, 10, SERVICE_ORDER, "services", "last-alphabetically");
-        assert_eq!(out.len(), 11, "10 rows + one marker");
-        let m = out.last().expect("marker");
-        assert_eq!(m["truncated"], json!(true));
-        assert_eq!(m["total"], json!(25), "the TRUE count, not what was returned");
-        assert_eq!(m["returned"], json!(10));
-        assert_eq!(m["order"].as_str(), Some(SERVICE_ORDER));
-        assert!(m["name"].as_str().unwrap_or_default().contains("15 last-alphabetically"), "say WHICH rows went: {}", m["name"]);
-        assert!(m.get("display").is_none() && m.get("state").is_none() && m.get("start").is_none(), "{m}");
-    }
-}
 
 
 
@@ -1800,7 +1752,6 @@ fn exec_builtin(command: &str, timeout_s: u64, ask: &str, job_id: &str) -> Settl
         "fs" => fs_list(p).unwrap_or_else(|| keyset_error(
             "the 'fs' job produced no result (unsupported on this client/OS, or the collector failed)",
         )),
-        "services" => services(),
         "job-runs" => runs::job_runs(),
         "job-kill" => runs::job_kill(p),
         other => keyset_error(&format!("this client has no '{other}' procedure")),
