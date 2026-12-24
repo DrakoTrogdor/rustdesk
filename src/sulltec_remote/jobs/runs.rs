@@ -105,7 +105,11 @@ pub(super) fn job_kill(params: Option<&str>) -> Value {
     let Some((pid, created)) = seen_child(job_id) else {
         return json!({ "ok": false, "error": KILL_NO_PROCESS });
     };
-    match adopt::terminate(pid, created) {
+    let ended = match seen_job_dir(job_id) {
+        Some(_) => adopt::terminate_script(pid, created),
+        None => adopt::terminate(pid, created),
+    };
+    match ended {
         adopt::KillVerdict::Terminated => {
             mark_job_stamp(job_id, SEEN_KILLED);
             hbb_common::log::warn!("console job {job_id}: its process (pid {pid}) was ended on request");

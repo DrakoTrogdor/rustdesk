@@ -166,6 +166,47 @@ pub(super) fn terminate(_pid: u32, _created: u64) -> KillVerdict {
 }
 
 #[cfg(windows)]
+fn powershell_children(parent: u32) -> Vec<u32> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+    };
+    let mut found = Vec::new();
+    unsafe {
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return found;
+        };
+        let mut entry = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut more = Process32FirstW(snapshot, &mut entry).is_ok();
+        while more {
+            let name = String::from_utf16_lossy(&entry.szExeFile);
+            if entry.th32ParentProcessID == parent
+                && name.trim_end_matches('\0').eq_ignore_ascii_case("powershell.exe")
+            {
+                found.push(entry.th32ProcessID);
+            }
+            entry.szExeFile.fill(0);
+            more = Process32NextW(snapshot, &mut entry).is_ok();
+        }
+        let _ = CloseHandle(snapshot);
+    }
+    found
+}
+
+#[cfg(windows)]
+pub(super) fn terminate_script(pid: u32, created: u64) -> KillVerdict {
+    let verdict = terminate(pid, created);
+    if matches!(verdict, KillVerdict::Terminated) {
+        for child in powershell_children(pid) {
+            if let Some(started) = creation_token(child).filter(|started| *started >= created) {
+                terminate(child, started);
+            }
+        }
+    }
+    verdict
+}
+
+#[cfg(windows)]
 pub(super) fn hold(job_id: &str) -> bool {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE};

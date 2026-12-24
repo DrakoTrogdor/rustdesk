@@ -66,6 +66,18 @@ fn write_script(path: &std::path::Path, body: &ScriptBody) -> Result<(), &'stati
 }
 
 #[cfg(windows)]
+fn utf8_start(ps1: &std::path::Path) -> String {
+    let quoted = |s: String| format!("'{}'", s.replace('\'', "''"));
+    format!(
+        "try{{[Console]::OutputEncoding=New-Object System.Text.UTF8Encoding($false)}}catch{{}};\
+         & {} -NonInteractive -NoProfile -ExecutionPolicy Bypass -File {};\
+         if($null -eq $LASTEXITCODE){{exit 1}};exit $LASTEXITCODE",
+        quoted(powershell_exe()),
+        quoted(ps1.display().to_string())
+    )
+}
+
+#[cfg(windows)]
 struct Run {
     status: std::process::ExitStatus,
     output: String,
@@ -96,8 +108,8 @@ fn spawn_system_run(
         "-NoProfile".into(),
         "-ExecutionPolicy".into(),
         "Bypass".into(),
-        "-File".into(),
-        ps1.into(),
+        "-Command".into(),
+        utf8_start(ps1).into(),
     ];
     let spawned = system_token::spawn(&powershell_exe(), &args, sink, err_sink, job_id);
     let mut child = match spawned {
@@ -617,9 +629,9 @@ pub(super) fn run_script_as(
             return Settled::Result(Some(json!({ "ok": false, "error": "failed to open the job error file" })));
         };
         let cmd = format!(
-            "\"{}\" -NonInteractive -NoProfile -ExecutionPolicy Bypass -File \"{}\"",
+            "\"{}\" -NonInteractive -NoProfile -ExecutionPolicy Bypass -Command \"{}\"",
             powershell_exe(),
-            ps1.display()
+            utf8_start(&ps1)
         );
         match mode {
             "credential" => launch_as_credential(&cmd, username, password, &sink, &err_sink),
